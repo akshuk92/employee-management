@@ -7,8 +7,10 @@ pipeline {
     }
 
     environment {
-        APP_NAME = 'employee-management'
-        DEPLOY_ENV = 'staging'
+        APP_NAME = 'employee-management-app'
+        IMAGE_NAME = 'employee-management-app'
+        DB_NAME = 'employee-management-db'
+        DOCKER_NETWORK = 'employee-management_emp-network'
     }
 
     stages {
@@ -27,60 +29,81 @@ pipeline {
                     java -version
 
                     echo "===== MAVEN ====="
-                    echo "MAVEN_HOME=$MAVEN_HOME"
-                    echo "PATH=$PATH"
-
-                    echo "Maven location:"
-                    which mvn
-
-                    echo "Maven version:"
                     mvn -version
+
+                    echo "===== DOCKER ====="
+                    docker --version
                 '''
             }
         }
 
         stage('Build') {
             steps {
-                sh 'chmod +x scripts/build.sh'
-                sh './scripts/build.sh'
-            }
-        }
-
-        stage('Package') {
-            steps {
-                sh 'mvn package -DskipTests'
+                sh 'mvn clean package -DskipTests'
             }
         }
 
         stage('Docker Build') {
             steps {
-                sh 'docker build -t employee-management-app:${BUILD_NUMBER} .'
-                sh 'docker tag employee-management-app:${BUILD_NUMBER} employee-management-app:latest'
+                sh '''
+                    docker build \
+                      -t ${IMAGE_NAME}:${BUILD_NUMBER} \
+                      -t ${IMAGE_NAME}:latest .
+                '''
             }
         }
 
         stage('Deploy') {
             steps {
                 sh '''
-                    docker rm -f employee-management-app || true
+                    echo "Checking Docker network..."
+                    docker network inspect ${DOCKER_NETWORK}
 
+                    echo "Checking database container..."
+                    docker inspect ${DB_NAME}
+
+                    echo "Removing old application container..."
+                    docker rm -f ${APP_NAME} || true
+
+                    echo "Deploying new application container..."
                     docker run -d \
-                      --name employee-management-app \
-                      --network employee-management_emp-network \
+                      --name ${APP_NAME} \
+                      --restart unless-stopped \
+                      --network ${DOCKER_NETWORK} \
                       -p 8081:8080 \
-                      -e DB_HOST=employee-management-db \
-                      -e DB_PORT=3306 \
-                      employee-management-app:${BUILD_NUMBER}
+                      -e SPRING_DATASOURCE_URL=jdbc:mysql://db:3306/employee_db \
+                      -e SPRING_DATASOURCE_USERNAME=emp_user \
+                      -e SPRING_DATASOURCE_PASSWORD=emp_pass123 \
+                      -e SPRING_DATASOURCE_DRIVER_CLASS_NAME=com.mysql.cj.jdbc.Driver \
+                      ${IMAGE_NAME}:${BUILD_NUMBER}
                 '''
             }
         }
 
-        stage('Verify') {
+        stage('Verify Deployment') {
             steps {
                 sh '''
-                    sleep 10
-                    docker ps
-                    docker logs --tail 30 employee-management-app
+                    echo "Waiting for application startup..."
+                    sleep 15
+
+                    echo "Checking container status..."
+                    docker ps -a --filter "name=${APP_NAME}"
+
+                    if [ "$(docker inspect -f '{{.State.Running}}' ${APP_NAME})" != "true" ]; then
+                        echo "Application container is not running."
+                        docker logs --tail 100 ${APP_NAME}
+                        exit 1
+                    fi
+
+                    echo "Checking employee API..."
+                    curl --retry 10 \
+                         --retry-delay 3 \
+                         --retry-connrefused \
+                         --fail \
+                         --show-error \
+                         http://localhost:8081/api/v1/employees
+
+                    echo "Deployment verification successful."
                 '''
             }
         }
@@ -88,11 +111,11 @@ pipeline {
 
     post {
         success {
-            echo "Build #${env.BUILD_NUMBER} succeeded for ${APP_NAME}"
+            echo "SUCCESS: ${APP_NAME} build #${env.BUILD_NUMBER} deployed."
         }
 
         failure {
-            echo "Build #${env.BUILD_NUMBER} failed. Check console output."
+            echo "FAILED: Check the stage logs in Jenkins Console Output."
         }
 
         always {
