@@ -84,7 +84,7 @@ pipeline {
             steps {
                 sh '''
                     echo "Waiting for application startup..."
-                    sleep 15
+                    sleep 45
 
                     echo "Checking container status..."
                     docker ps -a --filter "name=${APP_NAME}"
