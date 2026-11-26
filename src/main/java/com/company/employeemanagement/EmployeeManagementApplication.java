@@ -8,6 +8,5 @@ public class EmployeeManagementApplication {
     public static void main(String[] args) {
         SpringApplication.run(EmployeeManagementApplication.class, args);
 
-        System.out.println("NEW VERSION: Employee Management application deployed through Jenkins CI/CD!");
-    }
+       System.out.println("VERSION 2: Successfully deployed through Jenkins CI/CD!");
 }
