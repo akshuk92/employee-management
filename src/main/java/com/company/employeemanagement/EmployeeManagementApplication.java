@@ -10,3 +10,4 @@ public class EmployeeManagementApplication {
 
        System.out.println("VERSION 2: Successfully deployed through Jenkins CI/CD!");
 }
+}
